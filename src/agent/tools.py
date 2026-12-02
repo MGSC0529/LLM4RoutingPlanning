@@ -74,7 +74,8 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "depot_name": {"type": "string", "description": "集合出发点名称，如 清华大学深圳国际研究生院"},
+                    "city": {"type": "string", "description": "团建所在城市，如 深圳市、北京市、上海市、杭州市；切换外地城市且配置高德 Key 时会自动拉取当地候选地点"},
+                    "depot_name": {"type": "string", "description": "集合出发点名称，如 清华大学深圳国际研究生院、清华大学东门"},
                     "num_students": {"type": "integer", "description": "参与团建的学生总人数"},
                     "budget_per_person": {"type": "number", "description": "人均总预算上限（元）"},
                     "start_time": {"type": "string", "description": "出发时间，HH:MM 格式，如 09:00"},
@@ -198,6 +199,26 @@ def execute_tool(session: PlanningSession, name: str, args: Dict[str, Any]) -> s
 
     elif name == "update_planning_constraints":
         req = session.request
+        city_switch_note = ""
+        if args.get("city"):
+            new_city = str(args["city"]).strip()
+            if new_city and new_city != req.city:
+                req.city = new_city
+                req.must_visit_ids = []
+                req.banned_ids = []
+                if new_city in ("深圳市", "深圳"):
+                    session.venues = load_sample_venues()
+                    city_switch_note = f"已切换回{new_city}，加载内置 {len(session.venues)} 个团建候选点。"
+                elif session.amap.use_live_api:
+                    group_names = [g.name for g in req.interest_groups]
+                    city_venues = session.amap.build_city_venues(new_city, group_names=group_names)
+                    if city_venues:
+                        session.venues = city_venues
+                        city_switch_note = f"已切换到{new_city}，通过高德实时构建了 {len(city_venues)} 个当地候选点。"
+                    else:
+                        city_switch_note = f"已切换到{new_city}，但高德暂未拉取到足够地点，请用 search_amap_pois 补充。"
+                else:
+                    city_switch_note = f"已记录城市为{new_city}，但当前未配置高德 API Key，无法自动拉取外地候选池（仍保留深圳示例库）。"
         if args.get("depot_name"):
             req.depot = session.amap.geocode(args["depot_name"], city=req.city)
         if args.get("num_students") is not None:
@@ -231,7 +252,9 @@ def execute_tool(session: PlanningSession, name: str, args: Dict[str, Any]) -> s
 
         result_obj = {
             "status": "updated",
+            "city_switch_note": city_switch_note,
             "current_request": {
+                "city": req.city,
                 "depot": req.depot.name,
                 "num_students": req.num_students,
                 "budget_per_person": req.budget_per_person,

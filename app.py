@@ -209,7 +209,7 @@ req = session.request
 # 顶部标题与状态条
 st.title("🧭 班级团建行程规划 AI for OR Agent")
 status_cols = st.columns(4)
-status_cols[0].caption(f"📍 默认集合点：{req.depot.name}")
+status_cols[0].caption(f"📍 {req.city} · {req.depot.name}")
 status_cols[1].caption(
     f"🤖 LLM：{'🟢 在线 (' + agent.model + ')' if agent.is_live_llm else '🟡 离线演示（可在左侧填自己的 Key）'}"
 )
@@ -275,6 +275,24 @@ with st.sidebar:
                 session.amap = AmapService(api_key=settings.amap_api_key, use_live_api=bool(settings.amap_api_key))
                 st.session_state.agent = TeamBuildingAgent(session=session)
                 st.rerun()
+
+    st.divider()
+    st.header("📍 城市与出发点")
+    input_city = st.text_input("团建城市", value=req.city, placeholder="如：深圳市、北京市、上海市、杭州市")
+    input_depot = st.text_input("集合出发点", value=req.depot.name, placeholder="如：清华大学深圳国际研究生院")
+    if st.button("📍 更新城市与出发点", use_container_width=True):
+        with st.spinner("正在定位出发点并加载当地候选地点池..."):
+            upd_res = json.loads(
+                execute_tool(
+                    session,
+                    "update_planning_constraints",
+                    {"city": input_city.strip(), "depot_name": input_depot.strip()},
+                )
+            )
+        note = upd_res.get("city_switch_note")
+        if note:
+            st.info(note)
+        st.rerun()
 
     st.divider()
     st.header("🎬 答辩三幕剧一键演示")
@@ -367,7 +385,7 @@ with right_col:
         m3.metric("最弱小组 Z_min", f"{res.min_group_satisfaction:.1f}")
         m4.metric("总通勤 / 求解耗时", f"{res.total_transit_min:.0f} min", f"{res.solve_time_sec:.3f}s ({res.solver_name})")
 
-        tab1, tab2, tab3, tab4 = st.tabs(["🗓 行程时间轴", "🗺 深圳路线地图", "⚖️ 公平性与预算", "📢 微信群通知"])
+        tab1, tab2, tab3, tab4 = st.tabs(["🗓 行程时间轴", "🗺 路线地图", "⚖️ 公平性与预算", "📢 微信群通知"])
 
         with tab1:
             st.plotly_chart(

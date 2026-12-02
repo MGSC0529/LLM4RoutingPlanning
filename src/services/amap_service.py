@@ -314,3 +314,78 @@ class AmapService:
 
         source = "amap_live" if used_live else ("amap_cache_or_offline" if dist_cache else "offline_haversine")
         return time_matrix, cost_matrix, source
+
+    def build_city_venues(
+        self,
+        city: str,
+        group_names: Optional[List[str]] = None,
+    ) -> List[Venue]:
+        """利用高德 POI 搜索为任意国内城市动态构建 6 大品类的团建候选地点池。"""
+        if not self.use_live_api:
+            return []
+
+        groups = group_names or ["硬核团建派", "拍照逛吃派", "休闲躺平派"]
+        # (品类, 搜索关键词, 室内外, 默认费用, 时长, 开门, 最晚到达, 三派基础偏好)
+        specs = [
+            ("lunch", "烤肉 火锅 聚餐餐厅", False, 78.0, 80, 660, 810, {"硬核团建派": 8.4, "拍照逛吃派": 8.5, "休闲躺平派": 8.2}),
+            ("dinner", "特色餐厅 聚餐晚宴", False, 88.0, 85, 1020, 1140, {"硬核团建派": 8.2, "拍照逛吃派": 8.8, "休闲躺平派": 8.5}),
+            ("icebreak", "轰趴馆 桌游团建", False, 50.0, 110, 540, 1080, {"硬核团建派": 8.8, "拍照逛吃派": 7.8, "休闲躺平派": 9.2}),
+            ("entertainment", "密室逃脱 卡丁车 KTV", False, 68.0, 100, 600, 1080, {"硬核团建派": 9.5, "拍照逛吃派": 7.4, "休闲躺平派": 7.0}),
+            ("outdoor", "城市公园 风景名胜 文化街区", True, 15.0, 95, 540, 1050, {"硬核团建派": 7.0, "拍照逛吃派": 9.5, "休闲躺平派": 8.2}),
+            ("leisure", "美术馆 博物馆 艺术中心", False, 30.0, 90, 570, 1050, {"硬核团建派": 6.5, "拍照逛吃派": 9.3, "休闲躺平派": 9.0}),
+        ]
+
+        venues: List[Venue] = []
+        seen_names = set()
+        idx_counter = 0
+
+        for cat, kw, is_outdoor, default_cost, dur, open_m, close_m, base_scores in specs:
+            pois = self.search_pois(kw, city=city, limit=4)
+            added = 0
+            for p in pois:
+                if p.get("source") != "amap_live":
+                    continue
+                name = str(p.get("name", "")).strip()
+                if not name or name in seen_names:
+                    continue
+                seen_names.add(name)
+                idx_counter += 1
+                added += 1
+
+                # 结合高德商家评分做小幅差异化加成
+                try:
+                    rating_val = float(p.get("rating") or 4.3)
+                except ValueError:
+                    rating_val = 4.3
+                bonus = max(-0.8, min(0.8, (rating_val - 4.3) * 1.2))
+                scores = {
+                    g: round(max(4.0, min(10.0, base_scores.get(g, 8.0) + bonus)), 1)
+                    for g in groups
+                }
+                cost = float(p.get("cost_per_person") or default_cost)
+                if cat == "outdoor" and cost > 50:
+                    cost = default_cost
+
+                venues.append(
+                    Venue(
+                        id=f"C{idx_counter}",
+                        name=name,
+                        category=cat,  # type: ignore[arg-type]
+                        is_outdoor=is_outdoor,
+                        lng=float(p["lng"]),
+                        lat=float(p["lat"]),
+                        address=str(p.get("address") or city),
+                        capacity=80,
+                        cost_per_person=round(cost, 1),
+                        duration_min=dur,
+                        open_time_min=open_m,
+                        close_time_min=close_m,
+                        group_scores=scores,
+                        tags=[city, cat, "高德实时构建"],
+                        description=f"{city}高德实时检索地点（评分 {rating_val:.1f}）",
+                    )
+                )
+                if added >= 3:
+                    break
+
+        return venues
