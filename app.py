@@ -12,6 +12,7 @@ from src.agent.orchestrator import TeamBuildingAgent
 from src.agent.tools import PlanningSession, execute_tool
 from src.config import settings
 from src.models.schemas import ItineraryResult, minutes_to_hhmm
+from src.services.amap_service import AmapService
 
 st.set_page_config(
     page_title="清华深研院 · 班级团建 AI for OR 规划助手",
@@ -210,15 +211,72 @@ st.title("🧭 班级团建行程规划 AI for OR Agent")
 status_cols = st.columns(4)
 status_cols[0].caption(f"📍 默认集合点：{req.depot.name}")
 status_cols[1].caption(
-    f"🤖 DeepSeek：{'🟢 在线' if agent.is_live_llm else '🟡 离线演示模式（待填 .env）'}"
+    f"🤖 LLM：{'🟢 在线 (' + agent.model + ')' if agent.is_live_llm else '🟡 离线演示（可在左侧填自己的 Key）'}"
 )
 status_cols[2].caption(
-    f"🗺 高德地图：{'🟢 在线 API' if session.amap.use_live_api else '🟡 离线估算（待填 .env）'}"
+    f"🗺 高德地图：{'🟢 在线 API' if session.amap.use_live_api else '🟡 离线估算（可选填 Key）'}"
 )
 status_cols[3].caption("⚙️ 求解器：Google OR-Tools MILP")
 
-# ---------------- 侧边栏：参数微调 + 答辩三幕剧 ----------------
+# ---------------- 侧边栏：API 配置 + 答辩三幕剧 + 参数微调 ----------------
 with st.sidebar:
+    with st.expander("🔑 API 配置（访客自带 Key，安全不落盘）", expanded=not agent.is_live_llm):
+        st.caption("密钥仅保存在当前浏览器会话内存，不会被记录或分享给他人。留空也可直接体验离线 OR-Tools 演示模式。")
+        user_llm_key = st.text_input(
+            "LLM API Key（DeepSeek / OpenAI 兼容）",
+            value=st.session_state.get("custom_llm_key", ""),
+            type="password",
+            placeholder="sk-...",
+        )
+        user_base_url = st.text_input(
+            "Base URL",
+            value=st.session_state.get("custom_base_url", settings.deepseek_base_url),
+            placeholder="https://api.deepseek.com",
+        )
+        user_model = st.text_input(
+            "模型名称（Model）",
+            value=st.session_state.get("custom_model", settings.deepseek_model),
+            placeholder="deepseek-chat",
+        )
+        user_amap_key = st.text_input(
+            "高德地图 Web 服务 Key（可选）",
+            value=st.session_state.get("custom_amap_key", ""),
+            type="password",
+            placeholder="留空则使用离线距离估算",
+        )
+
+        col_save, col_clear = st.columns(2)
+        with col_save:
+            if st.button("✅ 应用配置", use_container_width=True):
+                st.session_state.custom_llm_key = user_llm_key.strip()
+                st.session_state.custom_base_url = user_base_url.strip() or settings.deepseek_base_url
+                st.session_state.custom_model = user_model.strip() or settings.deepseek_model
+                st.session_state.custom_amap_key = user_amap_key.strip()
+
+                effective_amap_key = st.session_state.custom_amap_key or settings.amap_api_key
+                effective_llm_key = st.session_state.custom_llm_key or settings.deepseek_api_key
+
+                session.amap = AmapService(api_key=effective_amap_key, use_live_api=bool(effective_amap_key))
+                prev_messages = st.session_state.agent.messages
+                new_agent = TeamBuildingAgent(
+                    session=session,
+                    api_key=effective_llm_key,
+                    base_url=st.session_state.custom_base_url,
+                    model=st.session_state.custom_model,
+                )
+                new_agent.messages = prev_messages
+                st.session_state.agent = new_agent
+                st.success("API 配置已生效！")
+                st.rerun()
+        with col_clear:
+            if st.button("🗑️ 清空密钥", use_container_width=True):
+                for k in ("custom_llm_key", "custom_amap_key", "custom_base_url", "custom_model"):
+                    st.session_state.pop(k, None)
+                session.amap = AmapService(api_key=settings.amap_api_key, use_live_api=bool(settings.amap_api_key))
+                st.session_state.agent = TeamBuildingAgent(session=session)
+                st.rerun()
+
+    st.divider()
     st.header("🎬 答辩三幕剧一键演示")
     if st.button("第一幕：初始群聊生成最优方案", use_container_width=True):
         send_user_message(
