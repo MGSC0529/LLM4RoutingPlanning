@@ -99,9 +99,9 @@ class PlanningRequest(BaseModel):
     weather: Literal["sunny", "rainy"] = Field(default="sunny", description="天气状态；rainy 自动禁用室外地点")
     interest_groups: List[InterestGroup] = Field(
         default_factory=lambda: [
-            InterestGroup(name="硬核团建派", weight=0.35, description="喜欢密室逃脱、真人CS、桌游狼人杀、卡丁车"),
-            InterestGroup(name="拍照逛吃派", weight=0.40, description="喜欢海滨公园、创意园拍照、高颜值餐厅"),
-            InterestGroup(name="休闲躺平派", weight=0.25, description="喜欢轰趴馆聊天、KTV、轻松不累的室内活动"),
+            InterestGroup(name="硬核团建派", weight=1 / 3, description="喜欢密室逃脱、真人CS、桌游狼人杀、卡丁车"),
+            InterestGroup(name="拍照逛吃派", weight=1 / 3, description="喜欢海滨公园、创意园拍照、高颜值餐厅"),
+            InterestGroup(name="休闲躺平派", weight=1 / 3, description="喜欢轰趴馆聊天、KTV、轻松不累的室内活动"),
         ]
     )
     category_bounds: Dict[str, CategoryBound] = Field(

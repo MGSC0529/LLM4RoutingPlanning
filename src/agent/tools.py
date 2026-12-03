@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from src.models.schemas import (
     CategoryBound,
     InfeasibilityReport,
+    InterestGroup,
     ItineraryResult,
     Location,
     PlanningRequest,
@@ -93,6 +94,27 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "description": "禁用地点 ID 列表（替换原列表）",
                     },
                     "include_dinner": {"type": "boolean", "description": "是否强制安排集体晚餐"},
+                    "interest_groups": {
+                        "type": "array",
+                        "description": "自定义班级兴趣小组列表（支持任意数量，如 4 个、5 个小组）。若用户未说明各组人数比例，可省略 weight，系统自动均分 1/K。",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "description": "小组名称，如 干饭美食派、户外运动派"},
+                                "weight": {"type": "number", "description": "人数占比（可选，如 0.25；留空自动均分）"},
+                                "preferred_categories": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string",
+                                        "enum": ["lunch", "dinner", "icebreak", "entertainment", "outdoor", "leisure"],
+                                    },
+                                    "description": "该小组最偏好的活动品类列表，用于自动生成差异化满意度评分",
+                                },
+                                "description": {"type": "string", "description": "偏好简述（可选）"},
+                            },
+                            "required": ["name"],
+                        },
+                    },
                     "alpha": {"type": "number", "description": "总满意度权重（默认 1.0）"},
                     "beta": {"type": "number", "description": "Max-Min 公平性权重（默认 0.8，越重视少数派越高）"},
                     "gamma": {"type": "number", "description": "通勤时间惩罚权重（默认 0.03）"},
@@ -241,6 +263,49 @@ def execute_tool(session: PlanningSession, name: str, args: Dict[str, Any]) -> s
             req.category_bounds["dinner"] = CategoryBound(
                 min_count=1 if args["include_dinner"] else 0, max_count=1
             )
+        if args.get("interest_groups"):
+            raw_groups = args["interest_groups"]
+            k = len(raw_groups)
+            provided_weights = [g.get("weight") for g in raw_groups]
+            if all(w is not None and float(w) > 0 for w in provided_weights):
+                total_w = sum(float(w) for w in provided_weights)
+                norm_weights = [float(w) / total_w for w in provided_weights]
+            else:
+                # 未完整指定比例时，默认所有小组均分 1/K
+                norm_weights = [1.0 / k for _ in range(k)]
+
+            new_groups: List[InterestGroup] = []
+            pref_map: Dict[str, List[str]] = {}
+            for g_item, w_val in zip(raw_groups, norm_weights):
+                g_name = str(g_item["name"]).strip()
+                if not g_name:
+                    continue
+                new_groups.append(
+                    InterestGroup(
+                        name=g_name,
+                        weight=round(w_val, 4),
+                        description=str(g_item.get("description") or ""),
+                    )
+                )
+                pref_map[g_name] = list(g_item.get("preferred_categories") or [])
+
+            if new_groups:
+                req.interest_groups = new_groups
+                # 为所有候选地点补充新自定义小组的差异化满意度分
+                for v in session.venues:
+                    base = (
+                        sum(v.group_scores.values()) / len(v.group_scores)
+                        if v.group_scores
+                        else 7.2
+                    )
+                    for g in new_groups:
+                        if g.name not in v.group_scores:
+                            prefs = pref_map.get(g.name, [])
+                            if prefs:
+                                score = base + 1.5 if v.category in prefs else base - 0.6
+                            else:
+                                score = base
+                            v.group_scores[g.name] = round(max(4.0, min(9.8, score)), 1)
         if args.get("alpha") is not None:
             req.weights.alpha = float(args["alpha"])
         if args.get("beta") is not None:
