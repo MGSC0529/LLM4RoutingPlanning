@@ -34,7 +34,7 @@ CUSTOM_CSS = """
 }
 
 .block-container {
-    padding-top: 1.2rem;
+    padding-top: 3.8rem;
     padding-bottom: 1.8rem;
     max-width: 1380px;
 }
@@ -231,9 +231,13 @@ def build_route_map(res: ItineraryResult, depot_name: str, depot_lng: float, dep
     sizes = [15] + [13] * len(res.stops) + [11]
     colors = ["#F59E0B"] + ["#2563EB"] * len(res.stops) + ["#F59E0B"]
 
+    # 兼容 Plotly 6.x (Scattermap) 与 Plotly 5.x (Scattermapbox)
+    use_new_map = hasattr(go, "Scattermap")
+    TraceCls = go.Scattermap if use_new_map else go.Scattermapbox
+
     fig = go.Figure()
     fig.add_trace(
-        go.Scattermapbox(
+        TraceCls(
             lat=lats,
             lon=lngs,
             mode="lines",
@@ -242,7 +246,7 @@ def build_route_map(res: ItineraryResult, depot_name: str, depot_lng: float, dep
         )
     )
     fig.add_trace(
-        go.Scattermapbox(
+        TraceCls(
             lat=lats[:-1],
             lon=lngs[:-1],
             mode="markers+text",
@@ -256,16 +260,17 @@ def build_route_map(res: ItineraryResult, depot_name: str, depot_lng: float, dep
 
     center_lat = sum(lats[:-1]) / len(lats[:-1])
     center_lng = sum(lngs[:-1]) / len(lngs[:-1])
-    fig.update_layout(
-        mapbox=dict(
-            style="open-street-map",
-            center=dict(lat=center_lat, lon=center_lng),
-            zoom=11.8,
-        ),
-        height=400,
-        margin=dict(l=0, r=0, t=6, b=0),
-        showlegend=False,
+    map_cfg = dict(
+        style="open-street-map",
+        center=dict(lat=center_lat, lon=center_lng),
+        zoom=11.8,
     )
+    layout_kwargs = dict(height=400, margin=dict(l=0, r=0, t=6, b=0), showlegend=False)
+    if use_new_map:
+        layout_kwargs["map"] = map_cfg
+    else:
+        layout_kwargs["mapbox"] = map_cfg
+    fig.update_layout(**layout_kwargs)
     return fig
 
 
