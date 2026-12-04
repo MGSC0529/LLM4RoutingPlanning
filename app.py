@@ -33,9 +33,9 @@ CUSTOM_CSS = """
     display: none;
 }
 
-.block-container {
-    padding-top: 3.8rem;
-    padding-bottom: 1.8rem;
+.block-container, [data-testid="stMainBlockContainer"] {
+    padding-top: 4.8rem !important;
+    padding-bottom: 1.8rem !important;
     max-width: 1380px;
 }
 
