@@ -67,3 +67,28 @@ def test_dynamic_amap_poi_added_to_solver_pool(tmp_path, monkeypatch):
     res_opt = json.loads(execute_tool(session, "run_itinerary_optimizer", {}))
     assert res_opt["status"] == "OPTIMAL"
     assert any(s["name"] == "深圳世界之窗" for s in res_opt["stops"])
+
+
+def test_five_custom_groups_equal_weights(tmp_path):
+    import json
+    from src.agent.tools import execute_tool
+
+    amap = AmapService(api_key="", cache_path=tmp_path / "cache.json", use_live_api=False)
+    session = PlanningSession(amap=amap)
+
+    groups = [
+        {"name": "干饭美食派", "preferred_categories": ["lunch", "dinner"]},
+        {"name": "硬核竞技派", "preferred_categories": ["entertainment"]},
+        {"name": "户外徒步派", "preferred_categories": ["outdoor"]},
+        {"name": "室内破冰派", "preferred_categories": ["icebreak"]},
+        {"name": "文艺看展派", "preferred_categories": ["leisure"]},
+    ]
+    execute_tool(session, "update_planning_constraints", {"interest_groups": groups})
+    assert len(session.request.interest_groups) == 5
+    for g in session.request.interest_groups:
+        assert abs(g.weight - 0.2) < 1e-4
+
+    res_opt = json.loads(execute_tool(session, "run_itinerary_optimizer", {}))
+    assert res_opt["status"] == "OPTIMAL"
+    assert len(res_opt["group_satisfactions"]) == 5
+    assert res_opt["min_group_satisfaction"] == min(res_opt["group_satisfactions"].values())
