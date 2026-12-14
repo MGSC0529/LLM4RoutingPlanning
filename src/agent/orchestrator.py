@@ -27,6 +27,7 @@ SYSTEM_PROMPT = """你是「清华大学深圳国际研究生院」班级团建�
 4. **多轮增量调整与任意多小组支持**：
    - 支持用户随时修改预算、人数、天气（如“突然下雨取消室外”）、目标偏好（更省钱/更公平），修改后立即重新调用求解器并指出与上一版方案的变化。
    - 如果用户指定了自定义兴趣小组（如 4 个、5 个不同偏好群体），调用 `update_planning_constraints(interest_groups=...)` 并为每个小组标注 `preferred_categories`；若用户未给出各组比例，省略 `weight` 让系统默认均分 $1/K$。
+   - 如果用户在提示词中明确给出了某个地点的满意度评分（如“给世界之窗打 9.8 分”或“拍照派对密室打 4 分”），调用 `update_planning_constraints(venue_score_overrides=...)` 按用户指定分数覆盖；未提及时系统自动按预标定分或「品类基础偏好分 + 高德商家评分加成」计算。
 5. **输出简洁专业**：汇报方案时，清晰列出时间表、人均花费、各兴趣小组满意度与最弱小组保障（Max-Min 公平性）。
 """
 
@@ -100,9 +101,17 @@ class TeamBuildingAgent:
                 for tc in msg.tool_calls:
                     try:
                         args = json.loads(tc.function.arguments or "{}")
-                    except json.JSONDecodeError:
-                        args = {}
-                    tool_output = execute_tool(self.session, tc.function.name, args)
+                        if not isinstance(args, dict):
+                            raise ValueError("工具参数必须是 JSON 对象")
+                        tool_output = execute_tool(self.session, tc.function.name, args)
+                    except Exception as tool_err:
+                        err_obj = {
+                            "error": f"工具 `{tc.function.name}` 执行失败（{type(tool_err).__name__}: {tool_err}），请检查参数格式后重试。"
+                        }
+                        self.session.tool_logs.append(
+                            {"tool": tc.function.name, "args": tc.function.arguments, "result": err_obj}
+                        )
+                        tool_output = json.dumps(err_obj, ensure_ascii=False)
                     self.messages.append(
                         {
                             "role": "tool",

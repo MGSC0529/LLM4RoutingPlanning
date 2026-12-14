@@ -167,7 +167,7 @@ def init_state() -> None:
                 "content": (
                     "你好，请输入班级团建需求（如人数、预算、时间、偏好或必去地点），"
                     "我会调用 OR-Tools 为你计算最优行程。\n\n"
-                    "右上角可点击 **示例** 快速体验典型场景，或点击 **设置** 配置个人 API、城市出发点与模型参数。"
+                    "右上角可点击 **示例** 快速体验典型场景，或点击 **设置** 配置个人 API 密钥及查看当前生效的运筹参数。"
                 ),
             }
         ]
@@ -348,7 +348,7 @@ def open_settings_dialog() -> None:
     session: PlanningSession = agent.session
     req = session.request
 
-    tab_api, tab_loc, tab_param = st.tabs(["API 密钥", "城市与出发点", "模型参数"])
+    tab_api, tab_state = st.tabs(["API 密钥", "当前生效参数（只读）"])
 
     with tab_api:
         st.caption("密钥仅存于当前浏览器会话内存，不落盘、不共享。留空可直接体验离线 OR-Tools 演示。")
@@ -408,55 +408,64 @@ def open_settings_dialog() -> None:
                 st.session_state.agent = TeamBuildingAgent(session=session)
                 st.rerun()
 
-    with tab_loc:
-        st.caption("切换至深圳市以外的城市且已配置高德 Key 时，将自动拉取当地 6 大品类候选地点。")
-        input_city = st.text_input("团建城市", value=req.city, placeholder="如：深圳市、北京市、上海市、杭州市")
-        input_depot = st.text_input("集合出发点", value=req.depot.name, placeholder="如：清华大学深圳国际研究生院")
-        if st.button("更新城市与出发点", type="primary", use_container_width=True):
-            with st.spinner("正在定位并更新候选地点池..."):
-                upd_res = json.loads(
-                    execute_tool(
-                        session,
-                        "update_planning_constraints",
-                        {"city": input_city.strip(), "depot_name": input_depot.strip()},
-                    )
-                )
-            note = upd_res.get("city_switch_note")
-            if note:
-                st.session_state.last_toast = note
-            st.rerun()
+    with tab_state:
+        st.caption("以下参数由左侧对话中的 Agent 自动解析并同步更新（只读展示，确保对话历史与求解器状态完全一致）。如需修改，请在聊天框直接提出。")
 
-    with tab_param:
+        venue_name_map = {v.id: v.name for v in session.venues}
+        must_names = [venue_name_map.get(vid, vid) for vid in req.must_visit_ids]
+        ban_names = [venue_name_map.get(vid, vid) for vid in req.banned_ids]
+
         c1, c2 = st.columns(2)
         with c1:
-            num_students = st.slider("参与人数 N", 10, 80, int(req.num_students), step=5)
-            budget = st.slider("人均预算 B（元）", 60, 350, int(req.budget_per_person), step=10)
-            weather = st.radio(
-                "天气状况",
-                options=["sunny", "rainy"],
-                format_func=lambda x: "晴天（室内外皆可）" if x == "sunny" else "雨天（禁用室外）",
-                index=0 if req.weather == "sunny" else 1,
+            st.markdown("**基础与地理约束**")
+            st.dataframe(
+                [
+                    {"参数项": "团建城市", "当前值": req.city},
+                    {"参数项": "集合出发点", "当前值": req.depot.name},
+                    {"参数项": "参与人数 N", "当前值": f"{req.num_students} 人"},
+                    {"参数项": "人均预算上限 B", "当前值": f"¥{req.budget_per_person:.0f}"},
+                    {
+                        "参数项": "出发 / 最晚回校",
+                        "当前值": f"{minutes_to_hhmm(req.start_time_min)} - {minutes_to_hhmm(req.end_time_min)}",
+                    },
+                    {"参数项": "最大总通勤时间", "当前值": f"{req.max_transit_min} 分钟"},
+                    {
+                        "参数项": "天气状态",
+                        "当前值": "晴天（室内外皆可）" if req.weather == "sunny" else "雨天（自动禁用室外）",
+                    },
+                ],
+                use_container_width=True,
+                hide_index=True,
             )
         with c2:
-            beta_fair = st.slider("公平性权重 β (Max-Min)", 0.0, 3.0, float(req.weights.beta), step=0.2)
-            delta_cost = st.slider("省钱权重 δ", 0.0, 0.2, float(req.weights.delta), step=0.01)
-            max_transit = st.slider("最大总通勤时间（分钟）", 60, 240, int(req.max_transit_min), step=15)
-
-        if st.button("应用参数并求解", type="primary", use_container_width=True):
-            execute_tool(
-                session,
-                "update_planning_constraints",
-                {
-                    "num_students": num_students,
-                    "budget_per_person": float(budget),
-                    "weather": weather,
-                    "beta": beta_fair,
-                    "delta": delta_cost,
-                    "max_transit_min": max_transit,
-                },
+            st.markdown("**多目标权重与特殊约束**")
+            st.dataframe(
+                [
+                    {"参数项": "满意度权重 α", "当前值": f"{req.weights.alpha:.2f}"},
+                    {"参数项": "公平性权重 β (Max-Min)", "当前值": f"{req.weights.beta:.2f}"},
+                    {"参数项": "通勤惩罚权重 γ", "当前值": f"{req.weights.gamma:.3f}"},
+                    {"参数项": "费用惩罚权重 δ", "当前值": f"{req.weights.delta:.3f}"},
+                    {"参数项": "必去地点", "当前值": "、".join(must_names) if must_names else "无"},
+                    {"参数项": "禁用地点", "当前值": "、".join(ban_names) if ban_names else "无"},
+                    {"参数项": "当前候选池规模", "当前值": f"{len(session.venues)} 个地点"},
+                ],
+                use_container_width=True,
+                hide_index=True,
             )
-            execute_tool(session, "run_itinerary_optimizer", {})
-            st.rerun()
+
+        st.markdown("**当前兴趣小组与权重分配**")
+        st.dataframe(
+            [
+                {
+                    "小组名称": g.name,
+                    "权重占比": f"{g.weight * 100:.1f}%",
+                    "偏好说明": g.description or "自定义兴趣小组",
+                }
+                for g in req.interest_groups
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
 
 
 # ---------------- 页面主流程 ----------------
@@ -614,4 +623,13 @@ with right_col:
                                 req.must_visit_ids = []
                             session.last_result = opt.itinerary
                             session.last_infeasibility = None
+                            sync_user = f"我已采纳{opt.option_name}（{opt.strategy_description}）。"
+                            sync_assistant = (
+                                f"好的，已切换至**{opt.option_name}**，当前人均预算上限已同步更新为 `¥{req.budget_per_person:.0f}`，"
+                                f"预计人均花费 `¥{opt.itinerary.total_cost_per_person:.1f}`。"
+                            )
+                            agent.messages.append({"role": "user", "content": sync_user})
+                            agent.messages.append({"role": "assistant", "content": sync_assistant})
+                            st.session_state.chat_history.append({"role": "user", "content": sync_user})
+                            st.session_state.chat_history.append({"role": "assistant", "content": sync_assistant})
                             st.rerun()

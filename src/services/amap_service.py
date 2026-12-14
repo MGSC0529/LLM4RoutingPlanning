@@ -13,6 +13,35 @@ from src.config import settings
 from src.models.schemas import Location, Venue
 
 
+CATEGORY_BASE_SCORES: Dict[str, Dict[str, float]] = {
+    "lunch": {"硬核团建派": 8.4, "拍照逛吃派": 8.5, "休闲躺平派": 8.2},
+    "dinner": {"硬核团建派": 8.2, "拍照逛吃派": 8.8, "休闲躺平派": 8.5},
+    "icebreak": {"硬核团建派": 8.8, "拍照逛吃派": 7.8, "休闲躺平派": 9.2},
+    "entertainment": {"硬核团建派": 9.5, "拍照逛吃派": 7.4, "休闲躺平派": 7.0},
+    "outdoor": {"硬核团建派": 7.0, "拍照逛吃派": 9.5, "休闲躺平派": 8.2},
+    "leisure": {"硬核团建派": 6.5, "拍照逛吃派": 9.3, "休闲躺平派": 9.0},
+}
+
+
+def compute_amap_group_scores(
+    category: str,
+    rating_raw: object,
+    group_names: Optional[List[str]] = None,
+) -> Dict[str, float]:
+    """按「品类基础偏好分 + 高德商家评分加成」生成各小组满意度评分（4.0~10.0）。"""
+    groups = group_names or ["硬核团建派", "拍照逛吃派", "休闲躺平派"]
+    base_scores = CATEGORY_BASE_SCORES.get(category, {})
+    try:
+        rating_val = float(rating_raw) if rating_raw not in (None, "", "[]") else 4.3
+    except (ValueError, TypeError):
+        rating_val = 4.3
+    bonus = max(-0.8, min(0.8, (rating_val - 4.3) * 1.2))
+    return {
+        g: round(max(4.0, min(10.0, base_scores.get(g, 8.0) + bonus)), 1)
+        for g in groups
+    }
+
+
 def load_sample_venues(path: Optional[Path] = None) -> List[Venue]:
     """加载本地深圳团建候选地点库。"""
     target = path or settings.sample_venues_path
@@ -352,16 +381,12 @@ class AmapService:
                 idx_counter += 1
                 added += 1
 
-                # 结合高德商家评分做小幅差异化加成
+                # 结合高德商家评分做差异化加成
                 try:
                     rating_val = float(p.get("rating") or 4.3)
                 except ValueError:
                     rating_val = 4.3
-                bonus = max(-0.8, min(0.8, (rating_val - 4.3) * 1.2))
-                scores = {
-                    g: round(max(4.0, min(10.0, base_scores.get(g, 8.0) + bonus)), 1)
-                    for g in groups
-                }
+                scores = compute_amap_group_scores(cat, rating_val, groups)
                 cost = float(p.get("cost_per_person") or default_cost)
                 if cat == "outdoor" and cost > 50:
                     cost = default_cost

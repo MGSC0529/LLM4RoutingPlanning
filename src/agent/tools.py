@@ -17,7 +17,11 @@ from src.models.schemas import (
     hhmm_to_minutes,
     minutes_to_hhmm,
 )
-from src.services.amap_service import AmapService, load_sample_venues
+from src.services.amap_service import (
+    AmapService,
+    compute_amap_group_scores,
+    load_sample_venues,
+)
 from src.solver.optw_solver import diagnose_and_recover, solve_group_optw
 
 
@@ -113,6 +117,19 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
                                 "description": {"type": "string", "description": "偏好简述（可选）"},
                             },
                             "required": ["name"],
+                        },
+                    },
+                    "venue_score_overrides": {
+                        "type": "array",
+                        "description": "当用户在提示词中明确指定某个地点的满意度评分时使用（0~10分）。若未指定 group_name，则同时覆盖所有当前小组对该地点的评分。",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "venue_id": {"type": "string", "description": "地点 ID，如 L4、E1、U1"},
+                                "group_name": {"type": "string", "description": "指定兴趣小组名称（可选，留空表示覆盖全部小组）"},
+                                "score": {"type": "number", "description": "满意度评分（0~10）"},
+                            },
+                            "required": ["venue_id", "score"],
                         },
                     },
                     "alpha": {"type": "number", "description": "总满意度权重（默认 1.0）"},
@@ -306,6 +323,19 @@ def execute_tool(session: PlanningSession, name: str, args: Dict[str, Any]) -> s
                             else:
                                 score = base
                             v.group_scores[g.name] = round(max(4.0, min(9.8, score)), 1)
+        if args.get("venue_score_overrides"):
+            v_map = {v.id: v for v in session.venues}
+            for ov in args["venue_score_overrides"]:
+                vid = str(ov.get("venue_id", "")).strip()
+                if vid not in v_map:
+                    continue
+                clamped = round(max(0.0, min(10.0, float(ov["score"]))), 1)
+                target_group = ov.get("group_name")
+                if target_group:
+                    v_map[vid].group_scores[str(target_group).strip()] = clamped
+                else:
+                    for g in req.interest_groups:
+                        v_map[vid].group_scores[g.name] = clamped
         if args.get("alpha") is not None:
             req.weights.alpha = float(args["alpha"])
         if args.get("beta") is not None:
@@ -408,9 +438,11 @@ def execute_tool(session: PlanningSession, name: str, args: Dict[str, Any]) -> s
                     duration_min=dur,
                     open_time_min=open_m,
                     close_time_min=close_m,
-                    group_scores={
-                        g.name: 8.5 for g in session.request.interest_groups
-                    },
+                    group_scores=compute_amap_group_scores(
+                        cat,
+                        p.get("rating"),
+                        [g.name for g in session.request.interest_groups],
+                    ),
                     tags=["高德实时搜索", cat],
                     description=f"由高德地图实时搜索加入（{poi_type or '自定义地点'}）",
                 )
