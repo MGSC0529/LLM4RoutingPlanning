@@ -80,6 +80,7 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "city": {"type": "string", "description": "团建所在城市，如 深圳市、北京市、上海市、杭州市；切换外地城市且配置高德 Key 时会自动拉取当地候选地点"},
+                    "target_area": {"type": "string", "description": "指定目标游玩片区/行政区（如 福田区、盐田大梅沙、宝安、大鹏半岛）。传入后会自动清空内置南山点干扰，围绕该片区通过高德重建候选池；传空字符串则恢复默认候选池"},
                     "depot_name": {"type": "string", "description": "集合出发点名称，如 清华大学深圳国际研究生院、清华大学东门"},
                     "num_students": {"type": "integer", "description": "参与团建的学生总人数"},
                     "budget_per_person": {"type": "number", "description": "人均总预算上限（元）"},
@@ -239,25 +240,42 @@ def execute_tool(session: PlanningSession, name: str, args: Dict[str, Any]) -> s
     elif name == "update_planning_constraints":
         req = session.request
         city_switch_note = ""
+        pool_needs_rebuild = False
         if args.get("city"):
             new_city = str(args["city"]).strip()
             if new_city and new_city != req.city:
                 req.city = new_city
+                req.target_area = ""
                 req.must_visit_ids = []
                 req.banned_ids = []
-                if new_city in ("深圳市", "深圳"):
-                    session.venues = load_sample_venues()
-                    city_switch_note = f"已切换回{new_city}，加载内置 {len(session.venues)} 个团建候选点。"
-                elif session.amap.use_live_api:
-                    group_names = [g.name for g in req.interest_groups]
-                    city_venues = session.amap.build_city_venues(new_city, group_names=group_names)
-                    if city_venues:
-                        session.venues = city_venues
-                        city_switch_note = f"已切换到{new_city}，通过高德实时构建了 {len(city_venues)} 个当地候选点。"
-                    else:
-                        city_switch_note = f"已切换到{new_city}，但高德暂未拉取到足够地点，请用 search_amap_pois 补充。"
+                pool_needs_rebuild = True
+
+        if "target_area" in args and args["target_area"] is not None:
+            new_area = str(args["target_area"]).strip()
+            if new_area != req.target_area:
+                req.target_area = new_area
+                req.must_visit_ids = []
+                req.banned_ids = []
+                pool_needs_rebuild = True
+
+        if pool_needs_rebuild:
+            if req.city in ("深圳市", "深圳") and not req.target_area:
+                session.venues = load_sample_venues()
+                city_switch_note = f"已恢复{req.city}默认候选池（{len(session.venues)} 个地点）。"
+            elif session.amap.use_live_api:
+                group_names = [g.name for g in req.interest_groups]
+                area_label = f"{req.city}·{req.target_area}" if req.target_area else req.city
+                city_venues = session.amap.build_city_venues(
+                    req.city, group_names=group_names, target_area=req.target_area
+                )
+                if city_venues:
+                    session.venues = city_venues
+                    city_switch_note = f"已切换至{area_label}，通过高德实时构建了 {len(city_venues)} 个当地候选点（已清除原南山内置点干扰）。"
                 else:
-                    city_switch_note = f"已记录城市为{new_city}，但当前未配置高德 API Key，无法自动拉取外地候选池（仍保留深圳示例库）。"
+                    city_switch_note = f"已切换至{area_label}，但高德暂未拉取到足够地点，请用 search_amap_pois 补充。"
+            else:
+                area_label = f"{req.city}·{req.target_area}" if req.target_area else req.city
+                city_switch_note = f"已记录目标区域为{area_label}，但当前未配置高德 API Key，无法实时替换候选池。"
         if args.get("depot_name"):
             req.depot = session.amap.geocode(args["depot_name"], city=req.city)
         if args.get("num_students") is not None:

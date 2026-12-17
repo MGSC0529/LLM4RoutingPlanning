@@ -83,6 +83,7 @@ class PlanningRequest(BaseModel):
     """完整的班级团建规划请求参数（直接驱动 OR-Tools MILP 模型）。"""
 
     city: str = "深圳市"
+    target_area: str = Field(default="", description="指定目标游玩片区/行政区（如 福田区、大梅沙、大鹏）；留空表示不限片区")
     depot: Location = Field(
         default_factory=lambda: Location(
             name="清华大学深圳国际研究生院",

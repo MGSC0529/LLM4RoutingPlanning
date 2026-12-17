@@ -421,6 +421,7 @@ def open_settings_dialog() -> None:
             st.dataframe(
                 [
                     {"参数项": "团建城市", "当前值": req.city},
+                    {"参数项": "目标片区", "当前值": req.target_area or "默认（不限片区）"},
                     {"参数项": "集合出发点", "当前值": req.depot.name},
                     {"参数项": "参与人数 N", "当前值": f"{req.num_students} 人"},
                     {"参数项": "人均预算上限 B", "当前值": f"¥{req.budget_per_person:.0f}"},
